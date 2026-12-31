@@ -47,7 +47,7 @@ charted help
 ## Releasing
 1. Once: `scripts/signing-setup.sh`, then back up the key it creates.
 2. Raise `versionCode` and `versionName` in `android/app/build.gradle.kts`, and match them in `version.json`.
-3. `git tag v0.1.0 && git push origin main v0.1.0`
+3. `git tag v1.0 && git push origin main v1.0`
 
 ## Licence
 Apache-2.0. See `LICENSE` and `NOTICE` for third-party components.
