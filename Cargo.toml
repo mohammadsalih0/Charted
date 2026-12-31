@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/charted-doc", "crates/charted-merge", "crates/charted-library", "crates/charted-engine", "crates/charted-export", "crates/charted-eval", "crates/charted-core", "crates/charted-ffi", "crates/charted-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+rusqlite = { version = "0.31", features = ["bundled-sqlcipher-vendored-openssl"] }
+getrandom = "0.2"
+tempfile = "=3.10.1"
+charted-doc = { path = "crates/charted-doc" }
+charted-merge = { path = "crates/charted-merge" }
+charted-engine = { path = "crates/charted-engine" }
+miniz_oxide = "0.7"
+unicode-bidi = "0.3"
+libc = "0.2"
+image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }

@@ -1,0 +1,16 @@
+[package]
+name = "charted-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+charted-doc.workspace = true
+charted-engine.workspace = true
+charted-library = { path = "../charted-library" }
+charted-export = { path = "../charted-export" }
+image.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

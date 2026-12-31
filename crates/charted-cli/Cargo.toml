@@ -1,0 +1,12 @@
+[package]
+name = "charted-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+libtess = ["charted-ffi/libtess"]
+
+[dependencies]
+charted-ffi = { path = "../charted-ffi" }
+charted-engine.workspace = true

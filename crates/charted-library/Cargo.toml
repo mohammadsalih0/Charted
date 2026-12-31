@@ -1,0 +1,15 @@
+[package]
+name = "charted-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+charted-doc.workspace = true
+rusqlite.workspace = true
+getrandom.workspace = true
+aes-gcm = "0.10"
+
+[dev-dependencies]
+tempfile.workspace = true

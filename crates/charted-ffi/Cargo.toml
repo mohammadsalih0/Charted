@@ -1,0 +1,22 @@
+[package]
+name = "charted-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "charted_ffi"
+
+[features]
+libtess = ["charted-engine/libtess"]
+
+[dependencies]
+charted-engine.workspace = true
+charted-core = { path = "../charted-core" }
+# MPL-2.0
+uniffi = { version = "=0.28.3", features = ["cli"] }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"

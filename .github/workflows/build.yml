@@ -1,0 +1,279 @@
+name: Build, Test & Release
+
+# Branch pushes and pull requests: run the unit tests and make sure the app still compiles.
+# Tags like v0.1.0: do all of that, then build a signed release APK and publish a GitHub Release.
+# Manual runs ("Run workflow"): build a signed APK and attach it to the run as an artifact (no release).
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore:
+    - '**.md'
+    - 'docs/**'
+    - 'LICENSE'
+    - 'NOTICE'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push cancels the older run of the same branch; tag (release) runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+  # Tags publish a release; manual runs only build a signed APK artifact.
+  BUILD_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  build:
+    name: Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write   # create the GitHub Release and record the APK's SHA-256 in version.json
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v5
+      with:
+          distribution: temurin
+          java-version: '21'
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Rust and Android tools
+      run: |
+        test -f android/gradlew || { echo "::error::Commit android/gradlew and android/gradle/wrapper/gradle-wrapper.jar"; exit 1; }
+        chmod +x android/gradlew
+        rustup target add aarch64-linux-android x86_64-linux-android
+        cargo install cargo-ndk --locked
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+    - uses: actions/cache@v4
+      with:
+          path: |
+            target/native
+            android/app/src/main/jniLibs
+            android/app/src/main/assets/tessdata
+          key: native-${{ hashFiles('scripts/android-tesseract.sh') }}
+
+    - name: Work out version and release name
+      id: vars
+      run: |
+        VERSION_NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts | head -n1)
+        VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' android/app/build.gradle.kts | head -n1)
+        if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+        echo "::error::Could not read versionName/versionCode from android/app/build.gradle.kts"; exit 1
+        fi
+
+        if [ "$IS_TAG" = "true" ]; then
+        TAG_NAME="$GITHUB_REF_NAME"
+        # The tag, the app and version.json (which the in-app updater reads) must all agree.
+        [ "$TAG_NAME" = "v$VERSION_NAME" ] || { echo "::error::Tag $TAG_NAME does not match versionName $VERSION_NAME in android/app/build.gradle.kts"; exit 1; }
+        [ "$(jq -r .versionName version.json)" = "$VERSION_NAME" ] || { echo "::error::version.json versionName does not match $VERSION_NAME"; exit 1; }
+        [ "$(jq -r .versionCode version.json)" = "$VERSION_CODE" ] || { echo "::error::version.json versionCode does not match $VERSION_CODE"; exit 1; }
+        jq -r .downloadUrl version.json | grep -q "/releases/download/$TAG_NAME/Charted-$TAG_NAME.apk$" \
+        || { echo "::error::version.json downloadUrl must end with /releases/download/$TAG_NAME/Charted-$TAG_NAME.apk"; exit 1; }
+        else
+        TAG_NAME="v${VERSION_NAME}-${GITHUB_SHA::7}"
+        fi
+
+        {
+        echo "TAG_NAME=$TAG_NAME"
+        echo "VERSION_NAME=$VERSION_NAME"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Rust tests
+      run: cargo test --workspace --exclude charted-cli
+
+    - name: Native libraries and bindings
+      run: |
+        sh scripts/android-tesseract.sh
+        sh scripts/android-libs.sh
+
+    - name: Compile check
+      if: env.BUILD_RELEASE != 'true'
+      working-directory: android
+      run: ./gradlew :app:compileDebugKotlin
+
+    # --- Signed release APK (tags and manual runs) ------------------------------------------------------------
+    - name: Decode and check the signing keystore
+      if: env.BUILD_RELEASE == 'true'
+      env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      run: |
+        for name in SIGNING_KEY KEY_STORE_PASSWORD ALIAS KEY_PASSWORD; do
+        if [ -z "${!name}" ]; then
+        echo "::error::Repository secret $name is not set (Settings > Secrets and variables > Actions)."; exit 1
+        fi
+        done
+
+        # Kept outside the workspace so it can never be uploaded or committed by accident.
+        KS="$RUNNER_TEMP/release.keystore"
+        if ! printf '%s' "$SIGNING_KEY" | base64 -d > "$KS" 2> /dev/null || [ ! -s "$KS" ]; then
+        echo "::error::SIGNING_KEY is not valid base64. Create it with: base64 -w0 release.keystore"; exit 1
+        fi
+
+        # Open the keystore the same way the Android build will, so a wrong secret fails in seconds with a
+        # clear message instead of after a 3-minute build. Secrets are read from the environment, not arguments.
+        cat > "$RUNNER_TEMP/KeystoreCheck.java" <<'JAVA'
+        import java.io.File;
+        import java.security.KeyStore;
+        import java.util.Collections;
+
+        public class KeystoreCheck {
+        public static void main(String[] args) throws Exception {
+        String storePass = System.getenv("KEY_STORE_PASSWORD");
+        String alias = System.getenv("ALIAS");
+        String keyPass = System.getenv("KEY_PASSWORD");
+        KeyStore ks;
+        try {
+        ks = KeyStore.getInstance(new File(args[0]), storePass.toCharArray());
+        } catch (Exception e) {
+        System.out.println("::error::Cannot open the keystore. KEY_STORE_PASSWORD is wrong, or SIGNING_KEY is not the complete keystore file (re-create it with: base64 -w0 release.keystore). (" + e.getMessage() + ")");
+        System.exit(1); return;
+        }
+        if (!ks.containsAlias(alias)) {
+        System.out.println("::error::The keystore opens, but has no key named like the ALIAS secret. Aliases in it (a name equal to a secret is shown masked): " + Collections.list(ks.aliases()));
+        System.exit(1); return;
+        }
+        try {
+        if (ks.getKey(alias, keyPass.toCharArray()) == null) throw new Exception("not a private key entry");
+        } catch (Exception e) {
+        System.out.println("::error::KEY_PASSWORD does not unlock the key. For a PKCS12 keystore it must be the same as KEY_STORE_PASSWORD. (" + e.getMessage() + ")");
+        System.exit(1); return;
+        }
+        System.out.println("Keystore OK: the key was unlocked.");
+        }
+        }
+        JAVA
+        java "$RUNNER_TEMP/KeystoreCheck.java" "$KS"
+        rm -f "$RUNNER_TEMP/KeystoreCheck.java"
+
+        echo "SIGNING_STORE_FILE=$KS" >> "$GITHUB_ENV"
+
+    - name: Build release APK
+      if: env.BUILD_RELEASE == 'true'
+      working-directory: android
+      env:
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      run: ./gradlew :app:assembleRelease
+
+    - name: Package and verify the APK
+      id: apk
+      if: env.BUILD_RELEASE == 'true'
+      run: |
+        APK=$(ls android/app/build/outputs/apk/release/*.apk)
+        [ "$(echo "$APK" | wc -l)" = "1" ] || { echo "::error::Expected exactly one release APK, found: $APK"; exit 1; }
+
+        mkdir -p dist
+        OUT="dist/Charted-${{ steps.vars.outputs.TAG_NAME }}.apk"
+        cp "$APK" "$OUT"
+
+        # Fails if the APK is unsigned or its signature is broken; prints the signing certificate.
+        APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+        "$APKSIGNER" verify --verbose --print-certs "$OUT"
+
+        SHA256=$(sha256sum "$OUT" | cut -d' ' -f1)
+        echo "$SHA256  $(basename "$OUT")" > "$OUT.sha256"
+        echo "SHA256=$SHA256" >> "$GITHUB_OUTPUT"
+        echo "APK SHA-256: $SHA256"
+
+    - name: Upload APK as a run artifact
+      if: github.event_name == 'workflow_dispatch'
+      uses: actions/upload-artifact@v4
+      with:
+          name: charted-apk-${{ steps.vars.outputs.TAG_NAME }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
+
+    # --- Publish (tags only) ----------------------------------------------------------------------------------
+    - name: Write release notes
+      if: env.IS_TAG == 'true'
+      run: |
+        {
+        jq -r '.changelog // empty' version.json
+        echo
+        echo "**SHA-256:** \`${{ steps.apk.outputs.SHA256 }}\`"
+        } > release_notes.md
+
+    - name: Publish GitHub Release
+      if: env.IS_TAG == 'true'
+      uses: softprops/action-gh-release@v2
+      with:
+          name: Charted ${{ steps.vars.outputs.TAG_NAME }}
+          body_path: release_notes.md
+          files: |
+            dist/*.apk
+            dist/*.sha256
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+    # The app's updater compares the downloaded APK with the SHA-256 in version.json on the default branch.
+    # Only that one field is changed, and only if version.json there announces this same version.
+    - name: Record the APK's SHA-256 in version.json
+      if: env.IS_TAG == 'true'
+      continue-on-error: true
+      env:
+          SHA256: ${{ steps.apk.outputs.SHA256 }}
+          VERSION_NAME: ${{ steps.vars.outputs.VERSION_NAME }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        git fetch --depth=1 origin "$DEFAULT_BRANCH"
+        git checkout -B "$DEFAULT_BRANCH" "origin/$DEFAULT_BRANCH"
+        if [ "$(jq -r .versionName version.json)" != "$VERSION_NAME" ]; then
+        echo "::notice::version.json on $DEFAULT_BRANCH is not at $VERSION_NAME; leaving it alone."; exit 0
+        fi
+        if [ "$(jq -r '.sha256 // ""' version.json)" = "$SHA256" ]; then exit 0; fi
+        jq --arg s "$SHA256" '.sha256 = $s' version.json > version.json.tmp
+        mv version.json.tmp version.json
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add version.json
+        git commit -m "Record SHA-256 for $VERSION_NAME [skip ci]"
+        git push origin "$DEFAULT_BRANCH"
+
+  linux:
+    name: Linux AppImage
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+    - name: Packages
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmake pkg-config libleptonica-dev qt6-base-dev qt6-declarative-dev qt6-wayland \
+          libxkbcommon-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+          qml6-module-qtquick-dialogs qml6-module-qtquick-templates qml6-module-qtquick-window \
+          qml6-module-qtqml-workerscript qml6-module-qt-labs-folderlistmodel \
+          fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+    - name: Build
+      run: |
+        sh scripts/android-tesseract.sh --models
+        bash scripts/linux.sh appimage
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'workflow_dispatch'
+      with:
+          name: charted-appimage
+          path: dist/*.AppImage*
+    - uses: softprops/action-gh-release@v2
+      if: startsWith(github.ref, 'refs/tags/v')
+      with:
+          files: dist/*.AppImage*
+          fail_on_unmatched_files: true

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(charted LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2)
+add_executable(charted main.cpp)
+qt_add_resources(charted qml PREFIX / FILES Main.qml)
+target_link_libraries(charted PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)

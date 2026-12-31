@@ -1,0 +1,15 @@
+[package]
+name = "charted-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+charted-doc.workspace = true
+charted-merge.workspace = true
+tempfile.workspace = true
+
+[features]
+# Call libtesseract directly (needed on Android). Off by default.
+libtess = []

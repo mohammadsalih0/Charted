@@ -1,0 +1,15 @@
+[package]
+name = "charted-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+charted-doc.workspace = true
+charted-engine.workspace = true
+miniz_oxide.workspace = true
+unicode-bidi.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

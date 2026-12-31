@@ -1,0 +1,18 @@
+Charted
+Copyright 2026 Mohammad Salih
+https://github.com/mohammadsalih0/Charted
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). That covers Charted's own code.
+These bundled components keep their own licences:
+  Tesseract and tessdata_best models   Apache-2.0
+  Leptonica                            BSD-2-Clause
+  SQLCipher                            BSD-3-Clause
+  OpenSSL                              Apache-2.0
+  UniFFI                               MPL-2.0
+  JNA                                  Apache-2.0 (chosen from its dual licence)
+  Rust crates                          mostly MIT / Apache-2.0 (see Cargo.lock)
+AppImage only:
+  Qt 6                                 LGPL-3.0, linked dynamically and replaceable
+  GNU C Library                        LGPL-2.1
+  DejaVu and Noto fonts                their own free licences (Noto: OFL-1.1)
+  Other system libraries               as shipped by the build distribution

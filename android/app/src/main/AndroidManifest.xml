@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Network is used only by the updater (UpdateManager.kt). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only so Charted can tell whether MuCephei is installed. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <package android:name="com.mucephei.app" />
+    </queries>
+    <application android:icon="@mipmap/ic_launcher" android:label="@string/app_name" android:allowBackup="false"
+        android:supportsRtl="true" android:theme="@style/Theme.Charted">
+        <activity android:name=".MainActivity"
+            android:windowSoftInputMode="adjustResize" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Lets the system camera app write one photo into our cache. -->
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="app.charted.files" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>
